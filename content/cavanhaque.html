@@ -57,8 +57,13 @@ button:focus-visible{outline:3px solid #6d9bff;outline-offset:2px}
  <div class="row">
   <button id="grid" aria-pressed="true">Grade</button>
   <button id="follow" aria-pressed="true">Zoom na barba</button>
-  <label id="alw">Transparência <input type="range" id="alpha" min="15" max="85" value="50"></label>
+  <button id="shape" aria-pressed="true">Contorno</button>
  </div>
+ <div class="row" id="sizes">
+  <label>Bigode <input type="range" id="wm" min="80" max="125" value="100"></label>
+  <label>Cavanhaque <input type="range" id="wg" min="75" max="130" value="100"></label>
+ </div>
+ <div class="row"><label id="alw">Transparência <input type="range" id="alpha" min="15" max="85" value="50"></label></div>
 </div>
 
 <div class="start" id="start">
@@ -74,12 +79,12 @@ button:focus-visible{outline:3px solid #6d9bff;outline-offset:2px}
 const $=id=>document.getElementById(id);
 const cv=$('cv'),ctx=cv.getContext('2d'),vid=$('vid');
 const frame=document.createElement('canvas'),fctx=frame.getContext('2d');
-let dpr=1,mode='lines',grid=true,follow=true,alpha=.5,paused=false,landmarker=null,manual=false;
+let dpr=1,mode='lines',grid=true,follow=true,alpha=.5,paused=false,landmarker=null,manual=false,shape=true,wm=1,wg=1;
 let G=null;            // linha central suavizada: {ax,ay,ang,len,fw,cx,cy}
 let H=null;            // pontos manuais (se o detector não carregar)
 let V={s:1,tx:0,ty:0}, userView=false;
-try{const s=JSON.parse(localStorage.getItem('espelho-barba-live')||'{}');if(s.mode)mode=s.mode;if(s.grid===false)grid=false;if(s.follow===false)follow=false;if(s.alpha)alpha=s.alpha}catch(e){}
-const save=()=>{try{localStorage.setItem('espelho-barba-live',JSON.stringify({mode,grid,follow,alpha}))}catch(e){}};
+try{const s=JSON.parse(localStorage.getItem('espelho-barba-live')||'{}');if(s.mode)mode=s.mode;if(s.grid===false)grid=false;if(s.follow===false)follow=false;if(s.alpha)alpha=s.alpha;if(s.shape===false)shape=false;if(s.wm)wm=s.wm;if(s.wg)wg=s.wg}catch(e){}
+const save=()=>{try{localStorage.setItem('espelho-barba-live',JSON.stringify({mode,grid,follow,alpha,shape,wm,wg}))}catch(e){}};
 
 // pontos da linha média do rosto no modelo de 478 pontos do MediaPipe
 const MID=[10,151,9,8,168,6,197,195,5,4,1,19,94,2,164,0,11,12,13,14,15,16,17,18,200,199,175,152];
@@ -88,6 +93,9 @@ function setMode(m){mode=m;document.querySelectorAll('.seg button').forEach(b=>b
 document.querySelectorAll('.seg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m)));
 const tog=(id,get,set)=>{const b=$(id);b.setAttribute('aria-pressed',get());b.addEventListener('click',()=>{set(!get());b.setAttribute('aria-pressed',get());save()})};
 tog('grid',()=>grid,v=>grid=v);
+tog('shape',()=>shape,v=>{shape=v;$('sizes').style.display=v?'':'none'});$('sizes').style.display=shape?'':'none';
+$('wm').value=Math.round(wm*100);$('wg').value=Math.round(wg*100);
+$('wm').addEventListener('input',e=>{wm=e.target.value/100;save()});$('wg').addEventListener('input',e=>{wg=e.target.value/100;save()});
 tog('follow',()=>follow,v=>{follow=v;if(!v)userView=true;else userView=false});
 $('alpha').value=Math.round(alpha*100);$('alpha').addEventListener('input',e=>{alpha=e.target.value/100;save()});
 $('pause').addEventListener('click',()=>{paused=!paused;$('pause').textContent=paused?'Continuar':'Pausar';$('pause').setAttribute('aria-pressed',paused)});
@@ -121,7 +129,7 @@ $('go').addEventListener('click',async()=>{
   $('err').hidden=false;return;
  }
  $('start').hidden=true;$('top').hidden=false;$('bar').hidden=false;
- setBadge(landmarker?'Procurando rosto…':'Carregando detector de rosto…','');
+ if(!manual)setBadge(landmarker?'Procurando rosto…':'Carregando detector de rosto…','');
  det.then(()=>{if(landmarker)setBadge('Procurando rosto…','')});
  requestAnimationFrame(loop);
 });
@@ -162,10 +170,14 @@ function track(r,W,Hh){
  else if(Math.abs(tilt)>8)setBadge('Endireite a cabeça','warn');
  else setBadge('Rosto de frente ✓','ok');
  const bx=(P(2).x+chin.x)/2,by=(P(2).y+chin.y)/2;
- if(!G)G={ax:mx,ay:my,ang,len,fw,cx:bx,cy:by};
- else{const k=.45;G.ax=mix(G.ax,mx,k);G.ay=mix(G.ay,my,k);G.ang=mix(G.ang,ang,k);G.len=mix(G.len,len,k);G.fw=mix(G.fw,fw,.2);G.cx=mix(G.cx,bx,.25);G.cy=mix(G.cy,by,.25)}
+ // medidas para o contorno: posição ao longo da linha (v) e meia largura da boca (m)
+ const pr=i=>{const q=P(i);return (q.x-mx)*dx+(q.y-my)*dy};
+ const c1=P(61),c2=P(291);
+ const T={m:Math.abs((c1.x-c2.x)*nx+(c1.y-c2.y)*ny)/2,vN:pr(2),vMC:(pr(61)+pr(291))/2,vLL:pr(17),vCH:pr(152)};
+ if(!G)G={ax:mx,ay:my,ang,len,fw,cx:bx,cy:by,T};
+ else{const k=.45;G.ax=mix(G.ax,mx,k);G.ay=mix(G.ay,my,k);G.ang=mix(G.ang,ang,k);G.len=mix(G.len,len,k);G.fw=mix(G.fw,fw,.2);G.cx=mix(G.cx,bx,.25);G.cy=mix(G.cy,by,.25);for(const k in T)G.T[k]=mix(G.T[k],T[k],k==='m'?.15:.35)}
 }
-function fromHandles(){const a=H[0],b=H[1];G={ax:a.x,ay:a.y,ang:Math.atan2(b.y-a.y,b.x-a.x),len:Math.hypot(b.x-a.x,b.y-a.y),fw:Math.hypot(b.x-a.x,b.y-a.y)*1.3,cx:(a.x+b.x*2)/3,cy:(a.y+b.y*2)/3}}
+function fromHandles(){const a=H[0],b=H[1];G={ax:a.x,ay:a.y,ang:Math.atan2(b.y-a.y,b.x-a.x),len:Math.hypot(b.x-a.x,b.y-a.y),fw:Math.hypot(b.x-a.x,b.y-a.y)*1.3,cx:(a.x+b.x*2)/3,cy:(a.y+b.y*2)/3};const L=G.len;G.T={m:.188*L,vN:.32*L,vMC:.56*L,vLL:.64*L,vCH:L}}
 
 function view(){
  const W=frame.width,Hh=frame.height;if(!W)return;
@@ -197,9 +209,38 @@ function render(){
   ctx.strokeStyle='rgba(120,180,255,.3)';
   for(let j=-14;j<=14;j++){const ox=ax+dx*j*st,oy=ay+dy*j*st;ctx.beginPath();ctx.moveTo(ox-nx*9*st,oy-ny*9*st);ctx.lineTo(ox+nx*9*st,oy+ny*9*st);ctx.stroke()}
  }
+ if(shape&&G.T)drawShape(ax,ay,dx,dy,u);
  ctx.strokeStyle='#ff3b52';ctx.lineWidth=2.5*u;ctx.setLineDash([12*u,8*u]);
  ctx.beginPath();ctx.moveTo(ax-dx*BIG,ay-dy*BIG);ctx.lineTo(ax+dx*BIG,ay+dy*BIG);ctx.stroke();ctx.setLineDash([]);
  if(manual&&H){ctx.setTransform(1,0,0,1,0,0);H.forEach(h=>{const p=toDev(h);ctx.beginPath();ctx.arc(p.x,p.y,15*dpr,0,7);ctx.fillStyle='rgba(255,59,82,.35)';ctx.fill();ctx.lineWidth=2.5*dpr;ctx.strokeStyle='#fff';ctx.stroke()})}
+}
+
+// Contorno-alvo, medido na sua foto e sempre simétrico: u em meias-larguras de boca,
+// v em frações entre pontos do rosto (nariz→canto da boca no bigode; lábio→queixo no cavanhaque).
+const MUST=[[0,.18],[.48,.26],[.8,.35],[1.12,.48],[1.4,.68],[1.52,.87],[1.46,1.03]];
+const GOAT=[[0,0],[.35,0],[.52,.08],[.48,.2],[.24,.28],[.22,.42],[.6,.47],[1.4,.5],[1.36,.6],[1.2,.76],[.95,.89],[.6,.97],[0,1.01]];
+function spline(pts,closed){
+ const n=pts.length;if(n<2)return;ctx.moveTo(pts[0].x,pts[0].y);
+ const g=i=>pts[closed?(i+n)%n:Math.max(0,Math.min(n-1,i))];
+ for(let i=0;i<(closed?n:n-1);i++){const p0=g(i-1),p1=g(i),p2=g(i+1),p3=g(i+2);
+  ctx.bezierCurveTo(p1.x+(p2.x-p0.x)/6,p1.y+(p2.y-p0.y)/6,p2.x-(p3.x-p1.x)/6,p2.y-(p3.y-p1.y)/6,p2.x,p2.y)}
+}
+function drawShape(ax,ay,dx,dy,u){
+ const T=G.T,nx=-dy,ny=dx;
+ const at=(uu,vv)=>({x:ax+dx*vv+nx*uu,y:ay+dy*vv+ny*uu});
+ const D1=T.vMC-T.vN,D2=T.vCH-T.vLL;
+ const mh=MUST.map(([a,b])=>[a*T.m*wm,T.vN+b*D1]);
+ const must=[...mh.slice().reverse().map(([a,b])=>at(a,b)),...mh.slice(1).map(([a,b])=>at(-a,b))];
+ // o cavanhaque cresce para os lados a partir do meio; o queixo e a mosca mantêm a forma
+ const gw=a=>a<=.6?a:.6+(a-.6)*wg;
+ const gh=GOAT.map(([a,b])=>[gw(a)*T.m,T.vLL+b*D2]);
+ const goat=[...gh.map(([a,b])=>at(a,b)),...gh.slice(1,-1).reverse().map(([a,b])=>at(-a,b))];
+ ctx.lineJoin='round';ctx.lineCap='round';
+ for(const [w,c] of [[6*u,'rgba(0,0,0,.55)'],[2.6*u,'#3dff7a']]){
+  ctx.lineWidth=w;ctx.strokeStyle=c;
+  ctx.beginPath();spline(must,false);ctx.stroke();
+  ctx.beginPath();spline(goat,true);ctx.closePath();ctx.stroke();
+ }
 }
 
 // toque: arrastar pontos manuais, mover e dar zoom com dois dedos
